@@ -341,7 +341,7 @@ int main(void)
     cpu = core.cpu = nc_cpu_create(&cfg, core.kernel.kpcr_va);
     unsetenv("NC_KVM_RSQRT_SITES");
     if (!cpu) {
-        printf("FAIL: a KVM guest CPU (needs /dev/kvm with TSC scaling and UMIP)\n");
+        printf("FAIL: a KVM guest CPU (needs /dev/kvm with UMIP)\n");
         return 1;
     }
     printf("PASS: a KVM guest CPU (%s)\n", nc_cpu_backend);
