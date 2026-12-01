@@ -46,6 +46,7 @@ jobs:
 
       - name: Version
         id: version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY: ${{ github.event_name == 'schedule' || (inputs.nightly && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') }}
@@ -56,6 +57,17 @@ jobs:
             created_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
             version=nightly-$(TZ=Europe/Zurich date --date="$created_at" +%F)
             tag=$version
+            # Nightlies are published with the full commit SHA as their target.
+            published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -r --arg sha "$GITHUB_SHA" --arg tag "$tag" '
+                .[] | select(.draft == false and (.tag_name | startswith("nightly-")))
+                    | select(.target_commitish == $sha or .tag_name == $tag)
+                    | .tag_name')
+            if [[ -n "$published" ]]; then
+              echo "Skipping $tag at $GITHUB_SHA. Matching published nightly tags:"
+              echo "$published"
+              exit 0
+            fi
           elif [[ "$GITHUB_REF" == refs/tags/linux-v* ]]; then
             tag=$GITHUB_REF_NAME
             version=${tag#linux-v}
@@ -67,6 +79,7 @@ jobs:
 
   build:
     needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -102,6 +115,7 @@ jobs:
   # Build and test the x86-64 KVM core and DSP JIT in the amd64 image.
   build-x86_64:
     needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
