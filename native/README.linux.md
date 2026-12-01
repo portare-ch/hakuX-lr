@@ -44,7 +44,7 @@ issue #56). Build and test in the amd64 image with
 For host builds, set `HAKUX_SYSROOT=` to use host libraries and separate
 build directories; this skips release packaging. The guest code runs on the host CPU, at CPL 3 with IOPL 3, and
 its system instructions come to the kernel as they do from FEX. It needs
-`/dev/kvm` with TSC scaling and UMIP (`container run` on a Mac has neither:
+`/dev/kvm` with UMIP (`container run` on a Mac has neither:
 build there, run on an x86-64 Linux machine or in CI, which hands the
 container its runner's `/dev/kvm`). `kvm-smoke` checks the backend itself;
 the other tests run as on ARM64. The audio is ARM64's: the DSP JIT
@@ -60,6 +60,17 @@ pinned dsp56300 sources are patched in the build directory and built with
 Cargo's locked dependencies. Release archives retain license notices and
 Rust toolchain details.
 `-DHAKUX_DSP_JIT=OFF` builds the C interpreter without requiring Rust.
+
+### Software TSC scaling
+
+On hosts without hardware TSC scaling, the KVM backend traps guest RDTSC
+instructions using CR4.TSD and scales the pause-adjusted host counter to
+733.333 MHz. Other guest execution continues through KVM as before.
+
+Hardware scaling remains the default where available.
+`NC_KVM_SOFT_TSC=1` forces the software path for testing.
+`kvm-smoke-soft-tsc` runs the existing KVM smoke tests on this path.
+The overhead depends on how frequently a title reads the TSC.
 
 ### Device registers read in the guest
 

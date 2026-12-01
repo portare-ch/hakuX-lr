@@ -44,9 +44,9 @@ endif()
 # instruction, so every floor, ceil and trunc was a call into a software
 # routine: floorf alone was 7% of the core's samples in Project Gotham Racing
 # 2 (the voice processor rounds each sample), and with ROUNDSS inline the two
-# audio threads went from 37.6% to 28.1% of a core there. Every CPU the KVM
-# backend runs on has it: TSC scaling starts with Skylake and Zen 2, SSE4.1
-# with Penryn and Bulldozer.
+# audio threads went from 37.6% to 28.1% of a core there.
+# SSE4.1 is required on x86-64 hosts, including those using the software
+# TSC fallback.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   add_compile_options(-msse4.1)
 endif()

@@ -234,9 +234,11 @@ Use an x86-64 Linux machine to compare the same game under KVM and under
 FEX on the Nova. KVM runs the game's code on the host CPU; the kernel,
 devices and renderer stay the same.
 
-**Requirements:** x86-64 Linux with `/dev/kvm`, TSC scaling, UMIP (AMD
+**Requirements:** x86-64 Linux with `/dev/kvm`, SSE4.1, UMIP (AMD
 Zen 2 or newer; on Intel, KVM provides UMIP itself), and a Vulkan 1.1 or
-newer GPU driver with timeline semaphores.
+newer GPU driver with timeline semaphores. Hosts without hardware TSC
+scaling use a software fallback. On older Intel hosts, software UMIP
+may not intercept SMSW correctly.
 Apple's `container` on a Mac can build it but cannot run KVM.
 
 **Setting up KVM:**

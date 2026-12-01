@@ -168,6 +168,8 @@ struct NcCpu {
     /* time */
     uint32_t host_khz;
     uint64_t paused;       /* host ticks left out of the guest's count */
+    bool tsc_soft;         /* trap guest RDTSC with CR4.TSD */
+    uint64_t tsc_traps;
     /* hooks: int3 over each, the title's byte kept */
     Hook hooks[MAX_HOOKS];
     unsigned nhooks;
@@ -588,6 +590,10 @@ static bool host_has_umip(int kvm)
 
 static void set_tsc_offset(NcCpu *cpu)
 {
+    /* Software reads already subtract paused in host ticks. */
+    if (cpu->tsc_soft) {
+        return;
+    }
     /* KVM adds the offset after scaling: P host ticks are P x 733333 / host
      * kHz guest ticks */
     int64_t off = -(int64_t)(((unsigned __int128)cpu->paused * GUEST_KHZ + cpu->host_khz / 2) / cpu->host_khz);
@@ -748,9 +754,9 @@ NcCpu *nc_cpu_create(const NcCpuConfig *cfg, uint32_t fs_base)
         ioctl(cpu->kvm, KVM_CHECK_EXTENSION, KVM_CAP_IMMEDIATE_EXIT) <= 0) {
         return refuse(cpu, "this KVM lacks the API version or immediate exits"), NULL;
     }
-    if (ioctl(cpu->kvm, KVM_CHECK_EXTENSION, KVM_CAP_TSC_CONTROL) <= 0) {
-        return refuse(cpu, "no TSC scaling (KVM_CAP_TSC_CONTROL): the guest's RDTSC must run at 733 MHz"), NULL;
-    }
+    const char *soft_tsc = getenv("NC_KVM_SOFT_TSC");
+    cpu->tsc_soft = ioctl(cpu->kvm, KVM_CHECK_EXTENSION, KVM_CAP_TSC_CONTROL) <= 0 ||
+                    (soft_tsc && !strcmp(soft_tsc, "1"));
     if (!host_has_umip(cpu->kvm)) {
         return refuse(cpu, "no UMIP: SIDT would report the backend's IDT, not the kernel's"), NULL;
     }
@@ -818,15 +824,20 @@ NcCpu *nc_cpu_create(const NcCpuConfig *cfg, uint32_t fs_base)
         }
     }
     const int khz = ioctl(cpu->vcpu, KVM_GET_TSC_KHZ, 0);
-    if (khz <= 0 || ioctl(cpu->vcpu, KVM_SET_TSC_KHZ, GUEST_KHZ) < 0) {
-        return refuse(cpu, "KVM_SET_TSC_KHZ 733333"), NULL;
+    if (khz <= 0) {
+        return refuse(cpu, "KVM_GET_TSC_KHZ"), NULL;
     }
     cpu->host_khz = (uint32_t)khz;
-    struct kvm_device_attr at = {.group = KVM_VCPU_TSC_CTRL, .attr = KVM_VCPU_TSC_OFFSET};
-    if (ioctl(cpu->vcpu, KVM_HAS_DEVICE_ATTR, &at) < 0) {
-        return refuse(cpu, "no KVM_VCPU_TSC_OFFSET"), NULL;
+    if (!cpu->tsc_soft) {
+        if (ioctl(cpu->vcpu, KVM_SET_TSC_KHZ, GUEST_KHZ) < 0) {
+            return refuse(cpu, "KVM_SET_TSC_KHZ 733333"), NULL;
+        }
+        struct kvm_device_attr at = {.group = KVM_VCPU_TSC_CTRL, .attr = KVM_VCPU_TSC_OFFSET};
+        if (ioctl(cpu->vcpu, KVM_HAS_DEVICE_ATTR, &at) < 0) {
+            return refuse(cpu, "no KVM_VCPU_TSC_OFFSET"), NULL;
+        }
+        set_tsc_offset(cpu);
     }
-    set_tsc_offset(cpu);
 
     build_tables(cpu);
     struct kvm_sregs *s = &cpu->sregs;
@@ -845,6 +856,9 @@ NcCpu *nc_cpu_create(const NcCpuConfig *cfg, uint32_t fs_base)
     s->cr0 = 0x80010033u;
     s->cr3 = SYS_GPA + SYS_PD0;
     s->cr4 = (1u << 9) | (1u << 10) | (1u << 11); /* OSFXSR, OSXMMEXCPT, UMIP */
+    if (cpu->tsc_soft) {
+        s->cr4 |= 1u << 2; /* TSD: ring-3 RDTSC raises #GP(0). */
+    }
     s->efer = 0;
     if (ioctl(cpu->vcpu, KVM_SET_SREGS, s) < 0) {
         return refuse(cpu, "KVM_SET_SREGS (protected mode, paging, UMIP)"), NULL;
@@ -861,8 +875,8 @@ NcCpu *nc_cpu_create(const NcCpuConfig *cfg, uint32_t fs_base)
         const char *off = getenv("NC_KVM_LAZY_VIEWS");
         nc_vm_views_lazy = !(off && !strcmp(off, "0"));
     }
-    nc_log("hakuX-lr-native-kvm", "guest CPU: KVM, CPL 3 with IOPL 3, TSC %u kHz on a %u kHz host", GUEST_KHZ,
-           cpu->host_khz);
+    nc_log("hakuX-lr-native-kvm", "guest CPU: KVM, CPL 3 with IOPL 3, TSC %u kHz on a %u kHz host (%s)",
+           GUEST_KHZ, cpu->host_khz, cpu->tsc_soft ? "software RDTSC traps" : "hardware scaling");
     return cpu;
 }
 
@@ -870,6 +884,10 @@ void nc_cpu_destroy(NcCpu *cpu)
 {
     if (!cpu) {
         return;
+    }
+    if (cpu->tsc_soft) {
+        nc_log("hakuX-lr-native-kvm", "software TSC: %llu RDTSC traps",
+               (unsigned long long)cpu->tsc_traps);
     }
     rsqrt_restore(cpu);
     if (cpu->rsqrt_on) {
@@ -1362,6 +1380,17 @@ static enum NcSysOp classify(NcCpu *cpu, uint32_t eip, Insn *in)
     case 0x08: return NC_SYSOP_INVD;
     case 0x09: return NC_SYSOP_WBINVD;
     case 0x30: return NC_SYSOP_WRMSR;
+    case 0x31: { /* RDTSC trapped by CR4.TSD on hosts without TSC scaling. */
+        if (!cpu->tsc_soft || in->len > 15) {
+            return NC_SYSOP_OTHER;
+        }
+        const uint64_t ticks = nc_cpu_guest_cycles(cpu); /* still in host ticks */
+        const uint64_t tsc = (uint64_t)(((unsigned __int128)ticks * GUEST_KHZ) / cpu->host_khz);
+        nc_frame_set_gpr(&cpu->frame, NC_EAX, (uint32_t)tsc);
+        nc_frame_set_gpr(&cpu->frame, NC_EDX, (uint32_t)(tsc >> 32));
+        cpu->tsc_traps++;
+        return NC_SYSOP_NONE; /* stub_exit advances EIP, preserves flags. */
+    }
     case 0x32: return NC_SYSOP_RDMSR;
     case 0x33: return NC_SYSOP_RDPMC;
     case 0x20: case 0x22:

@@ -42,6 +42,9 @@ if(HAKUX_CPU STREQUAL "kvm")
   target_link_libraries(kvm-smoke PRIVATE hakux_native Threads::Threads)
   add_test(NAME kvm-smoke COMMAND kvm-smoke)
   set_tests_properties(kvm-smoke PROPERTIES TIMEOUT 30)
+  # Run the same checks with software TSC scaling.
+  add_test(NAME kvm-smoke-soft-tsc COMMAND kvm-smoke)
+  set_tests_properties(kvm-smoke-soft-tsc PROPERTIES TIMEOUT 30 ENVIRONMENT "NC_KVM_SOFT_TSC=1")
   # the same with RSQRT corrected through the host, not in the guest
   add_test(NAME kvm-smoke-rsqrt-host COMMAND kvm-smoke)
   set_tests_properties(kvm-smoke-rsqrt-host PROPERTIES TIMEOUT 30 ENVIRONMENT "NC_KVM_RSQRT_INGUEST=0")

@@ -57,7 +57,7 @@ hakuX-lr creates its Xbox storage the first time you start a game.
 | --- | --- |
 | PortareOS on Retroid Pocket Nova | Bundled with [PortareOS](https://github.com/portare-ch/portareos/blob/next/documentation/INSTALLATION.md). Copy games to `/storage/roms/xbox/` and open **Xbox** in the launcher. |
 | Steam Deck (SteamOS) | Use the [Steam Deck installer](#steam-deck). Games need read/write access to `/dev/kvm`. Installation on Deck hardware is untested. |
-| Linux AMD64 (x86-64) | `hakux-lr-<version>-x86_64.tar.gz`. Requires Linux 5.16+, KVM with TSC scaling and UMIP, glibc 2.35+, and GCC 11’s libstdc++ or newer. |
+| Linux AMD64 (x86-64) | `hakux-lr-<version>-x86_64.tar.gz`. Requires Linux 5.16+, SSE4.1, KVM with UMIP (software TSC fallback if hardware scaling is unavailable), glibc 2.35+, and GCC 11’s libstdc++ or newer. |
 | Linux ARM64 (AArch64) | `hakux-lr-<version>-aarch64.tar.gz`. Requires glibc 2.38+ and GCC 13’s libstdc++ or newer. |
 | Android ARM64 (experimental) | `hakux-lr-<version>-android-arm64.zip`. Requires Android 9+ and 64-bit RetroArch. |
 | ROCKNIX on supported ARM64 devices | On images that include hakuX-lr, put games in `roms/xbox/` and select the Xbox core. Older images list it as **hakux**. [Device core lists](https://github.com/ROCKNIX/distribution/tree/next/documentation/PER_DEVICE_DOCUMENTATION) |
