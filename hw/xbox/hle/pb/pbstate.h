@@ -35,6 +35,7 @@ typedef struct HlePbState {
     uint8_t gamma[3][256];
     bool gamma_req, gamma_set;
     uint32_t clip2d[2], beta;           /* the 2D clip rectangle and beta factor (PBD v3) */
+    uint64_t reset_get;                 /* a pending guest write to DMA_GET (PBD v4) */
 } HlePbState;
 
 /* pbdraw.c: the Kelvin methods as written, the transform unit, the draw

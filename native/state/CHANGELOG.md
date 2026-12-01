@@ -84,3 +84,8 @@ One entry per section version (tools/native/statelock.py).
 - NcCacheFile.disc_sector, disc_size: a cache file the title copied from its disc is stored as a reference to the disc file (its first sector and size) and what differs from it, not as its content (v1 states: 0, stored whole)
 - partition 1's CACHE folder (E:\CACHE, the Xbox Live library's LocalCache files) is held like the cache drives' files, without a partition head (v1 states: none of it; a state of a title that had one open and written could not be saved)
 - upgraded: v1..v1 states load
+
+## PBD v4 (2026-12-02)
+
+- Preserve a guest DMA_GET reset pending on the decoder. Earlier states recover pending resets from CACHE1.
+- upgraded: v1..v3 states load

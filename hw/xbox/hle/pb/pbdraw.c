@@ -291,6 +291,7 @@ static struct {
     uint64_t vb_place, vb_copied;       /* vertex ranges read in place, copied */
     uint64_t seq_draws;                 /* DRAW_ARRAYS of one run in order, drawn without indices */
     uint64_t bnd_kicks;                 /* submissions closed for a barrier's waiter */
+    uint32_t recopies;                  /* copies of known reused ranges since the last flip */
     uint64_t sent[SENT_SLOTS];              /* program hashes the back end has (a set; 0 free) */
     unsigned nsent;
     uint32_t pgen;                          /* bumped by program memory writes */
@@ -549,6 +550,13 @@ uint64_t hle_pbd_const_reuses(void)
 uint64_t hle_pbd_writebacks(void)
 {
     return g_pd.writebacks;
+}
+
+uint32_t hle_pbd_take_recopies(void)
+{
+    const uint32_t n = g_pd.recopies;
+    g_pd.recopies = 0;
+    return n;
 }
 
 void hle_pbd_vb_counts(uint64_t *in_place, uint64_t *copied, uint64_t *bnd_kicks, uint64_t *unindexed)
@@ -4717,11 +4725,8 @@ static void vbrace(uint32_t from, uint32_t len, uint32_t stride, int posoff, con
     t[i].hp = hp;
 }
 
-/* Vertex ranges copied again in one frame: a second pass over the same
- * vertices, which the guest may rewrite for its next frame before the
- * decoder reaches the second. From then on each copy of them arms the
- * catch-up first (barrier.h hle_barrier_arm_copied): a store after it waits
- * until the decoder has read the draws pushed before the store. */
+/* A second copy of the same range within one frame marks it for protection
+ * on subsequent draws. The mark lasts until another range claims the slot. */
 static struct {
     uint32_t from, len;
     uint64_t swap;
@@ -4740,6 +4745,14 @@ static bool recopied(uint32_t from, uint32_t len)
     }
     t->swap = g_pd.swaps;
     return t->again;
+}
+
+static void arm_recopied(uint32_t from, uint32_t len)
+{
+    if (recopied(from, len)) {
+        g_pd.recopies++;
+        hle_pb_arm_recopied(from, len);
+    }
 }
 
 /* The bytes of an attribute's component as the back end fetches it, which
@@ -4801,9 +4814,7 @@ static bool vb_realign(HleCmdDraw *d, unsigned b, const uint8_t *src, uint32_t f
     if (off == HLE_ARENA_FULL) {
         return false;
     }
-    if (recopied(from, len)) {
-        hle_barrier_arm_copied(from, len);
-    }
+    arm_recopied(from, len);
     for (uint32_t v = 0; v < (st ? n : 1); v++) {
         for (unsigned i = 0; i < na; i++) {
             memcpy(dst + v * ns + at[i].to, src + v * st + at[i].off, at[i].size);
@@ -4901,9 +4912,7 @@ static void draw_arrays(void)
             skip(SK_DRAW_ARRAYS_ARENA);
             return;
         }
-        if (recopied(from, len)) {
-            hle_barrier_arm_copied(from, len);
-        }
+        arm_recopied(from, len);
         memcpy(dst, src, len);
         d.bind_off[b] = off;
         g_pd.vb_copied++;
