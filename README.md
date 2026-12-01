@@ -57,7 +57,7 @@ hakuX-lr creates its Xbox storage the first time you start a game.
 | --- | --- |
 | PortareOS on Retroid Pocket Nova | Bundled with [PortareOS](https://github.com/portare-ch/portareos/blob/next/documentation/INSTALLATION.md). Copy games to `/storage/roms/xbox/` and open **Xbox** in the launcher. |
 | Steam Deck (SteamOS) | Use the [Steam Deck installer](#steam-deck). Games need read/write access to `/dev/kvm`. Installation on Deck hardware is untested. |
-| Linux AMD64 (x86-64) | `hakux-lr-<version>-x86_64.tar.gz`. Requires Linux 5.16+, SSE4.1, KVM with UMIP (software TSC fallback if hardware scaling is unavailable), glibc 2.35+, and GCC 11’s libstdc++ or newer. |
+| Linux AMD64 (x86-64) | `hakux-lr-<version>-x86_64.tar.gz`. See [Linux x86-64 requirements](#linux-x86-64-requirements). |
 | Linux ARM64 (AArch64) | `hakux-lr-<version>-aarch64.tar.gz`. Requires glibc 2.38+ and GCC 13’s libstdc++ or newer. |
 | Android ARM64 (experimental) | `hakux-lr-<version>-android-arm64.zip`. Requires Android 9+ and 64-bit RetroArch. |
 | ROCKNIX on supported ARM64 devices | On images that include hakuX-lr, put games in `roms/xbox/` and select the Xbox core. Older images list it as **hakux**. [Device core lists](https://github.com/ROCKNIX/distribution/tree/next/documentation/PER_DEVICE_DOCUMENTATION) |
@@ -65,6 +65,17 @@ hakuX-lr creates its Xbox storage the first time you start a game.
 Manual installs require 64-bit RetroArch and a Vulkan 1.1 or newer GPU driver
 with timeline semaphores (`VK_KHR_timeline_semaphore` on 1.1). Vulkan 1.4 is
 recommended. Linux also requires zlib and a Vulkan 1.1 or newer loader.
+
+### Linux x86-64 requirements
+
+| Component | Minimum requirements | Recommendations |
+| --- | --- | --- |
+| CPU | Intel Core i5-6200U or AMD Ryzen 3 3100 (x86-64, SSE4.1, KVM guest UMIP) | Intel Core i5-12400 or AMD Ryzen 5 5600 (hardware TSC scaling via KVM) |
+| GPU | Intel HD Graphics 520 (Vulkan 1.1+ with timeline semaphores) | AMD Radeon RX 6600 (Vulkan 1.4 driver) |
+
+Use 64-bit RetroArch on Linux 5.16 or newer with read/write access to `/dev/kvm`.
+The release build needs glibc 2.35 or newer and GCC 11’s libstdc++ or newer.
+The core uses hardware TSC scaling by default when KVM exposes it and falls back to software on other hosts.
 
 <a id="play-on-steam-deck"></a>
 
