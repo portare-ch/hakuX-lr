@@ -205,6 +205,41 @@ static void census_log(void)
     }
 }
 
+/* The guest and decoder can both write GET. Update CACHE1 and the channel
+ * page under the same lock so both reflect the same write order. */
+static pthread_mutex_t g_fifo_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static bool fifo_word(uint32_t word)
+{
+    return word >= NV_PFIFO_CACHE1_DMA_PUT && word <= NV_PFIFO_CACHE1_REF;
+}
+
+static void user_mirror(uint32_t word, uint32_t value)
+{
+    __atomic_store_n(reg(word - NV_PFIFO_CACHE1_DMA_PUT + NV_USER_DMA_PUT), value, __ATOMIC_RELEASE);
+}
+
+static uint32_t fifo_store(uint32_t word, uint32_t mask, uint32_t bits)
+{
+    pthread_mutex_lock(&g_fifo_mu);
+    const uint32_t v = (ld(word) & ~mask) | (bits & mask);
+    __atomic_store_n(reg(word), v, __ATOMIC_RELEASE);
+    user_mirror(word, v);
+    pthread_mutex_unlock(&g_fifo_mu);
+    return v;
+}
+
+static void user_mirror_all(void)
+{
+    if (g_regs && __atomic_load_n(&g_pbmode, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_lock(&g_fifo_mu);
+        for (uint32_t r = NV_PFIFO_CACHE1_DMA_PUT; r <= NV_PFIFO_CACHE1_REF; r += 4) {
+            user_mirror(r, ld(r));
+        }
+        pthread_mutex_unlock(&g_fifo_mu);
+    }
+}
+
 /* CACHE1_STATUS reads left that still say "not empty" after the pusher was
  * read busy (nv2a_read_reg) */
 static unsigned g_cache1_busy_reads;
@@ -499,6 +534,34 @@ static void dac_write(uint32_t off, uint8_t v)
     }
 }
 
+/* A single access can cross register boundaries. Capture GET as its bytes
+ * are written because the decoder can publish a new value before the reset. */
+static void cache1_write(uint32_t off, uint64_t value, unsigned size)
+{
+    const bool put = off < NV_PFIFO_CACHE1_DMA_PUT + 4 && off + size > NV_PFIFO_CACHE1_DMA_PUT;
+    const bool get = off < NV_PFIFO_CACHE1_DMA_GET + 4 && off + size > NV_PFIFO_CACHE1_DMA_GET;
+    uint32_t new_get = 0;
+    while (size) {
+        const uint32_t word = off & ~3u;
+        const unsigned pos = off - word, n = size < 4 - pos ? size : 4 - pos;
+        if (fifo_word(word)) {
+            const uint32_t mask = (UINT32_MAX >> (32 - 8 * n)) << (8 * pos);
+            const uint32_t v = fifo_store(word, mask, (uint32_t)value << (8 * pos));
+            if (word == NV_PFIFO_CACHE1_DMA_GET) {
+                new_get = v;
+            }
+        } else {
+            memcpy(g_regs + off, &value, n);
+        }
+        value >>= 8 * n;
+        off += n;
+        size -= n;
+    }
+    if (put || get) {
+        hle_pb_fifo_reset(get, new_get);
+    }
+}
+
 static void nv2a_write(void *opaque, uint32_t off, uint64_t value, unsigned size)
 {
     if (__builtin_expect(g_census.on, 0)) {
@@ -520,9 +583,10 @@ static void nv2a_write(void *opaque, uint32_t off, uint64_t value, unsigned size
                    off == NV_PFIFO_CACHE1_DMA_PUT ? "PUT" : "GET", (uint32_t)value,
                    ld(NV_PFIFO_CACHE1_DMA_GET), ld(NV_PFIFO_CACHE1_DMA_PUT));
         }
-        if (off == NV_PFIFO_CACHE1_DMA_GET) {
-            hle_pb_get();                       /* a channel set-up: the scout syncs again */
-        }
+    }
+    if (g_pbmode && off < NV_PFIFO_CACHE1_REF + 4 && off + size > NV_PFIFO_CACHE1_DMA_PUT) {
+        cache1_write(off, value, size);
+        return;
     }
     if (g_pbmode && size == 4 && (off == NV_USER_DMA_PUT || off == NV_USER_DMA_GET ||
                                   off == NV_USER_REF)) {
@@ -536,12 +600,21 @@ static void nv2a_write(void *opaque, uint32_t off, uint64_t value, unsigned size
         if (off == NV_USER_DMA_PUT) {
             hle_pb_pushed((uint32_t)value);         /* before the decoder can see it */
         }
-        __atomic_store_n(reg(off - NV_USER_DMA_PUT + NV_PFIFO_CACHE1_DMA_PUT), (uint32_t)value,
-                         __ATOMIC_RELEASE);
+        fifo_store(off - NV_USER_DMA_PUT + NV_PFIFO_CACHE1_DMA_PUT, UINT32_MAX, (uint32_t)value);
         if (off == NV_USER_DMA_PUT) {
             hle_pb_put();
         } else if (off == NV_USER_DMA_GET) {
-            hle_pb_get();
+            hle_pb_fifo_reset(true, (uint32_t)value);
+        }
+        return;
+    }
+    if (g_pbmode && off < NV_USER_REF + 4 && off + size > NV_USER_DMA_PUT) {
+        /* The channel accepts aligned 32-bit writes. For any other access
+         * width or alignment, only bytes outside the aliases are writable. */
+        for (unsigned i = 0; i < size; i++) {
+            if (off + i < NV_USER_DMA_PUT || off + i >= NV_USER_REF + 4) {
+                g_regs[off + i] = (uint8_t)(value >> (8 * i));
+            }
         }
         return;
     }
@@ -875,6 +948,9 @@ void nc_dev_nv2a_init(uint32_t ram)
     const NcMmioDirect pfb = {NV2A_BASE + (NV_PFB_WBC & ~0xFFFu), g_regs + (NV_PFB_WBC & ~0xFFFu),
                               NV2A_BASE + NV_PFB_WBC};
     nc_mmio_direct(&pfb);
+    /* Map channel 0 for direct KVM reads so polling GET avoids a VM exit. */
+    const NcMmioDirect user = {NV2A_BASE + (NV_USER_DMA_PUT & ~0xFFFu), g_regs + (NV_USER_DMA_PUT & ~0xFFFu), 0};
+    nc_mmio_direct(&user);
     /* PGRAPH's first two pages, where every register reads as stored too:
      * D3D's interrupt handler reads seven of them for a software method's
      * trap, thousands of times a second in some titles. */
@@ -965,7 +1041,12 @@ uint32_t hle_host_gpu_reg(uint32_t off)
 void hle_host_gpu_reg_set(uint32_t off, uint32_t v)
 {
     if (g_regs && off < NV2A_SIZE - 3) {
-        __atomic_store_n(reg(off & ~3u), v, __ATOMIC_RELEASE);
+        const uint32_t word = off & ~3u;
+        if (fifo_word(word) && __atomic_load_n(&g_pbmode, __ATOMIC_ACQUIRE)) {
+            fifo_store(word, UINT32_MAX, v);
+        } else {
+            __atomic_store_n(reg(word), v, __ATOMIC_RELEASE);
+        }
     }
 }
 
@@ -974,7 +1055,12 @@ void hle_host_gpu_reg_mask(uint32_t off, uint32_t mask, uint32_t bits)
     if (!g_regs || off >= NV2A_SIZE - 3) {
         return;
     }
-    uint32_t *r = reg(off & ~3u), v = __atomic_load_n(r, __ATOMIC_ACQUIRE);
+    const uint32_t word = off & ~3u;
+    if (fifo_word(word) && __atomic_load_n(&g_pbmode, __ATOMIC_ACQUIRE)) {
+        fifo_store(word, mask, bits);
+        return;
+    }
+    uint32_t *r = reg(word), v = __atomic_load_n(r, __ATOMIC_ACQUIRE);
     while (!__atomic_compare_exchange_n(r, &v, (v & ~mask) | (bits & mask), false,
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
     }
@@ -990,6 +1076,7 @@ void hle_host_gpu_irq_update(void)
 void hle_host_pb_mode(bool on)
 {
     __atomic_store_n(&g_pbmode, on, __ATOMIC_RELEASE);
+    user_mirror_all();
     nc_log("hakuX-lr-native", "nv2a: push-buffer mode %s", on ? "on" : "off");
 }
 
@@ -1125,6 +1212,7 @@ bool nc_nv2a_state_load(NcRd *r, unsigned v)
     if (!pages_get(r, g_regs, NV2A_SIZE, st.npages)) {
         return false;
     }
+    user_mirror_all();              /* Older states saved the FIFO values only in CACHE1. */
     /* (a state from before the flush bit stopped being kept: the guest
      * reads the register file, and would wait on the bit for good) */
     nc_wr32(g_regs + NV_PFB_WBC, nc_rd32(g_regs + NV_PFB_WBC) & ~NV_PFB_WBC_FLUSH);

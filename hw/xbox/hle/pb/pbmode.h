@@ -25,22 +25,23 @@ void hle_pb_stop(void);
  * mode forgotten. Not while it runs (logged). */
 void hle_pb_reset(void);
 bool hle_pb_active(void);
-/* The host: the guest wrote channel 0's DMA_PUT (any thread). */
+/* Wake the decoder to process FIFO work or recheck a stall. Any thread may call this. */
 void hle_pb_kick(void);
 /* Any thread: the decoder stops at its next method (pbdraw.c
  * hle_pbd_boundary: what was recorded up to value submitted, a guest
  * thread's landing request served), or at its next pass. */
 void hle_pb_boundary_request(uint64_t value);
-/* The guest wrote DMA_PUT (its vCPU thread): a kick, and the thread known to
- * the stutter / hang monitor (hitch.h) */
+/* Called on the vCPU thread after a channel 0 PUT write. It wakes the
+ * decoder and waits if the previous frame requested synchronous PUTs. */
 void hle_pb_put(void);
-/* The guest is writing DMA_PUT = put (its vCPU thread), before the register
- * holds it: the report scout reads what it pushed (mem/barrier.h
- * hle_barrier_report_pushed) before the decoder can. */
+/* Protect a reused vertex range. The decoder may defer its barrier while
+ * the guest waits for each PUT to complete. */
+void hle_pb_arm_recopied(uint32_t from, uint32_t len);
+/* Count the guest submission and scan for reports before publishing PUT. */
 void hle_pb_pushed(uint32_t put);
-/* The guest wrote DMA_GET, the channel's or CACHE1's (a reset, a channel
- * set-up): the scout syncs again. */
-void hle_pb_get(void);
+/* Called after a direct CACHE1 PUT or a guest GET write. For a GET write,
+ * pass the resulting register value so the decoder can replay from it. */
+void hle_pb_fifo_reset(bool wrote_get, uint32_t get);
 /* The guest wrote PCRTC_START: the display shows the memory at pa (any
  * thread; the decode thread presents it). */
 void hle_pb_display_start(uint32_t pa);

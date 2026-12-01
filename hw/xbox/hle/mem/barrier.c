@@ -214,6 +214,11 @@ void hle_barrier_arm_copied(uint32_t pa, uint32_t len)
     arm_copied(pa, len, 0, false);
 }
 
+void hle_barrier_rearm_copied(uint32_t pa, uint32_t len)
+{
+    arm_copied(pa, len, 0, true);
+}
+
 void hle_barrier_arm_texels(uint32_t pa, uint32_t len)
 {
     arm_copied(pa, len, CS_TEXELS, false);
