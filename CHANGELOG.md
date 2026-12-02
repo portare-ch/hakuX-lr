@@ -1,5 +1,13 @@
 # Changelog
 
+## linux-v0.39.1 (Linux ARM64, Linux x86-64, and Android ARM64)
+
+- **Older Intel hosts.** Linux x86-64 now falls back to software timestamp-counter scaling when KVM cannot scale the guest clock in hardware. Hardware scaling remains the default when available. [#325](https://github.com/portare-ch/hakuX-lr/pull/325) · [Updated hardware requirements](https://github.com/portare-ch/hakuX-lr/pull/326)
+- **Superman: The Man of Steel.** Fewer KVM exits for NV2A register reads raised in-game performance from 25.6 to 30.0 fps in the reported Ryzen 7 9800X3D test. [#321](https://github.com/portare-ch/hakuX-lr/pull/321)
+- **Star Wars front-end performance.** NV2A FIFO changes reduce vertex-buffer write faults and improve menu performance in Jedi Starfighter and Starfighter Special Edition in x86-64 KVM tests. The menus do not yet sustain 60 fps. [#322](https://github.com/portare-ch/hakuX-lr/pull/322)
+- **Optional low-latency Linux setup.** `setup-hakux-lr.sh --low-latency` opts into lower buffering and exact-content frame timing. Direct KMS launches can enable VRR on a compatible display. Default setup behavior is unchanged. [#318](https://github.com/portare-ch/hakuX-lr/pull/318)
+- **Nightly builds.** CI now skips publishing another nightly when the source commit has not changed. [Workflow change](https://github.com/portare-ch/hakuX-lr/commit/45dac40c9d258175383b32fcebbb6bcb17c88251)
+
 ## linux-v0.39.0 (Linux ARM64, Linux x86-64, and Android ARM64)
 
 - **Vulkan 1.1 support.** hakuX-lr now runs with Vulkan 1.1 loaders that support timeline semaphores. RetroArch and the core negotiate the highest Vulkan version the loader supports, up to 1.4. [#314](https://github.com/portare-ch/hakuX-lr/pull/314)
