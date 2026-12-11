@@ -262,8 +262,8 @@ static const char *pace_text(int i)
     return text;
 }
 
-/* A frontend without the v2 options (or v1, which adds nothing used here):
- * the legacy variables, "Description; default|other|...". */
+/* A frontend without the core options API: the legacy variables,
+ * "Description; default|other|..." (no help text or value labels). */
 static void declare_legacy(retro_environment_t env)
 {
     static char text[OPT_COUNT][512];
@@ -286,8 +286,25 @@ void nc_lr_options_declare(retro_environment_t env)
     static struct retro_core_option_v2_category none[] = {{NULL, NULL, NULL}};
     static struct retro_core_options_v2 opts = {none, g_defs};
     unsigned version = 0;
-    if (!env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) || version < 2 ||
-        !env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &opts)) {
+    if (!env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version)) {
+        version = 0;
+    }
+    if (version >= 2) {
+        /* The return value reports category support, not registration success.
+         * Flat menus still receive descriptions and labels. */
+        env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &opts);
+    } else if (version >= 1) {
+        static struct retro_core_option_definition defs[OPT_COUNT + 1];
+        for (int i = 0; i < OPT_COUNT; i++) {
+            const struct retro_core_option_v2_definition *d = &g_defs[i];
+            defs[i].key = d->key;
+            defs[i].desc = d->desc;
+            defs[i].info = d->info;
+            memcpy(defs[i].values, d->values, sizeof(defs[i].values));
+            defs[i].default_value = d->default_value;
+        }
+        env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, defs);
+    } else {
         declare_legacy(env);
     }
 }
